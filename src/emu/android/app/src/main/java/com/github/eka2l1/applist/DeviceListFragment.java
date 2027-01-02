@@ -20,8 +20,10 @@
 package com.github.eka2l1.applist;
 
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.ProgressDialog;
+import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Html;
@@ -51,33 +53,42 @@ import androidx.fragment.app.Fragment;
 
 import com.github.eka2l1.R;
 import com.github.eka2l1.emu.Emulator;
+import com.github.eka2l1.ngage.FirmwarePack;
+import com.github.eka2l1.ngage.NGageLibrary;
 import com.github.eka2l1.util.AppUtils;
 import com.github.eka2l1.util.FileUtils;
+import com.github.eka2l1.util.PickDirResultContract;
+import com.github.eka2l1.util.SAFDirResultContract;
 import com.skydoves.expandablelayout.ExpandableLayout;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Locale;
 
 import io.reactivex.Completable;
 import io.reactivex.android.schedulers.AndroidSchedulers;
+import io.reactivex.disposables.CompositeDisposable;
 import io.reactivex.observers.DisposableCompletableObserver;
 import io.reactivex.schedulers.Schedulers;
 
 import static com.github.eka2l1.emu.Constants.KEY_RESTART;
 
 public class DeviceListFragment extends Fragment {
-    private enum INSTALL_MODE {DEVICE_DUMP, FIRMWARE}
+    private enum INSTALL_MODE {DEVICE_DUMP, FIRMWARE, FIRMWARE_PACK_ZIP, FIRMWARE_PACK_FOLDER}
 
-    private INSTALL_MODE mode;
+    private final CompositeDisposable disposables = new CompositeDisposable();
+    private INSTALL_MODE mode = INSTALL_MODE.DEVICE_DUMP;
     private LinearLayout llRpkg;
-    private TextView tvRawDump;
     private TextView tvRPKG;
     private TextView tvROM;
     private TextView tvVPL;
+    private TextView tvPack;
     private TextView tvRPKGNote;
     private CheckBox cbIsolateDrives;
 
-    private boolean firmwareSet, rpkgSet, romSet, needRpkg;
+    private String packSelection;
+    private boolean firmwareSet, rpkgSet, romSet, needRpkg, packSet;
     private ArrayAdapter<String> deviceAdapter;
     private final ActivityResultLauncher<String[]> openVplLauncher = registerForActivityResult(
             FileUtils.getFilePicker(),
@@ -91,6 +102,15 @@ public class DeviceListFragment extends Fragment {
     private final ActivityResultLauncher<String[]> openRomLauncher = registerForActivityResult(
             FileUtils.getFilePicker(),
             this::onRomResult);
+    private final ActivityResultLauncher<String[]> openPackZipLauncher = registerForActivityResult(
+            FileUtils.getFilePicker(),
+            this::onPackZipResult);
+    private final ActivityResultLauncher<Void> openPackPathLauncher = registerForActivityResult(
+            new PickDirResultContract(),
+            this::onPackFolderResult);
+    private final ActivityResultLauncher<Void> openPackTreeLauncher = registerForActivityResult(
+            new SAFDirResultContract(true),
+            this::onPackFolderResult);
 
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
@@ -101,21 +121,25 @@ public class DeviceListFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         setHasOptionsMenu(true);
-        ActionBar actionBar = ((AppCompatActivity) getActivity()).getSupportActionBar();
-        actionBar.setDisplayHomeAsUpEnabled(true);
-        actionBar.setTitle(R.string.devices);
+        ActionBar actionBar = ((AppCompatActivity) requireActivity()).getSupportActionBar();
+        if (actionBar != null) {
+            actionBar.setDisplayHomeAsUpEnabled(true);
+            actionBar.setTitle(R.string.devices);
+        }
 
         LinearLayout llFirmware = view.findViewById(R.id.ll_firmware);
         LinearLayout llRom = view.findViewById(R.id.ll_rom);
         llRpkg = view.findViewById(R.id.ll_rpkg);
+        LinearLayout llPack = view.findViewById(R.id.ll_firmware_pack);
 
         tvVPL = view.findViewById(R.id.tv_firmware);
         tvRPKG = view.findViewById(R.id.tv_rpkg);
         tvROM = view.findViewById(R.id.tv_rom);
+        tvPack = view.findViewById(R.id.tv_firmware_pack);
         tvRPKGNote = view.findViewById(R.id.tv_additional_note);
 
         ArrayList<String> devices = new ArrayList<>(Arrays.asList(Emulator.getDevices()));
-        deviceAdapter = new ArrayAdapter<>(getActivity(), android.R.layout.simple_list_item_1, devices);
+        deviceAdapter = new ArrayAdapter<>(requireActivity(), android.R.layout.simple_list_item_1, devices);
         Spinner spDevice = view.findViewById(R.id.sp_device_list);
         spDevice.setAdapter(deviceAdapter);
         spDevice.setSelection(Emulator.getCurrentDevice(), false);
@@ -123,6 +147,7 @@ public class DeviceListFragment extends Fragment {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 Emulator.setCurrentDevice(position, false);
+                NGageLibrary.setFullMode(requireContext(), true);
                 getParentFragmentManager().setFragmentResult(KEY_RESTART, new Bundle());
             }
 
@@ -193,22 +218,50 @@ public class DeviceListFragment extends Fragment {
                 getText(R.string.wiki_link);
         tvWikiInfo.setText(Html.fromHtml(message));
 
+        cbIsolateDrives = view.findViewById(R.id.cb_isolate_drives);
+
         Spinner spInstallMethod = view.findViewById(R.id.sp_device_install_method);
         spInstallMethod.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                packSet = false;
+                packSelection = null;
+                tvPack.setText(R.string.path_to_firmware_pack);
                 if (position == 0) {
                     mode = INSTALL_MODE.DEVICE_DUMP;
+                    tvRPKGNote.setText(R.string.install_device_note_may_need_rpkg);
                     tvRPKGNote.setVisibility(View.VISIBLE);
                     llRom.setVisibility(View.VISIBLE);
+                    llRpkg.setVisibility(needRpkg ? View.VISIBLE : View.GONE);
                     llFirmware.setVisibility(View.GONE);
-                    llFirmware.setVisibility(View.GONE);
-                } else {
+                    llPack.setVisibility(View.GONE);
+                    cbIsolateDrives.setVisibility(View.VISIBLE);
+                } else if (position == 1) {
                     mode = INSTALL_MODE.FIRMWARE;
                     tvRPKGNote.setVisibility(View.GONE);
                     llFirmware.setVisibility(View.VISIBLE);
                     llRpkg.setVisibility(View.GONE);
                     llRom.setVisibility(View.GONE);
+                    llPack.setVisibility(View.GONE);
+                    cbIsolateDrives.setVisibility(View.VISIBLE);
+                } else if (position == 2) {
+                    mode = INSTALL_MODE.FIRMWARE_PACK_ZIP;
+                    tvRPKGNote.setText(R.string.install_device_pack_note);
+                    tvRPKGNote.setVisibility(View.VISIBLE);
+                    llFirmware.setVisibility(View.GONE);
+                    llRpkg.setVisibility(View.GONE);
+                    llRom.setVisibility(View.GONE);
+                    llPack.setVisibility(View.VISIBLE);
+                    cbIsolateDrives.setVisibility(View.GONE);
+                } else {
+                    mode = INSTALL_MODE.FIRMWARE_PACK_FOLDER;
+                    tvRPKGNote.setText(R.string.install_device_pack_note);
+                    tvRPKGNote.setVisibility(View.VISIBLE);
+                    llFirmware.setVisibility(View.GONE);
+                    llRpkg.setVisibility(View.GONE);
+                    llRom.setVisibility(View.GONE);
+                    llPack.setVisibility(View.VISIBLE);
+                    cbIsolateDrives.setVisibility(View.GONE);
                 }
             }
 
@@ -227,9 +280,24 @@ public class DeviceListFragment extends Fragment {
         } else {
             btFirmware.setOnClickListener(v -> openVplFolderLauncher.launch(null));
         }
-        cbIsolateDrives = view.findViewById(R.id.cb_isolate_drives);
+        Button btPack = view.findViewById(R.id.bt_firmware_pack);
+        btPack.setOnClickListener(v -> {
+            if (mode == INSTALL_MODE.FIRMWARE_PACK_ZIP) {
+                openPackZipLauncher.launch(new String[]{".zip", ".ZIP"});
+            } else if (FileUtils.hasDirectStorageAccess()) {
+                openPackPathLauncher.launch(null);
+            } else {
+                openPackTreeLauncher.launch(null);
+            }
+        });
         Button btInstall = view.findViewById(R.id.bt_device_install);
         btInstall.setOnClickListener(v -> installDevice());
+    }
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        disposables.clear();
     }
 
     private void onVPLResult(String path) {
@@ -246,12 +314,24 @@ public class DeviceListFragment extends Fragment {
         }
         Uri uri = Uri.parse(path);
         DocumentFile root = DocumentFile.fromTreeUri(requireContext(), uri);
+        if (root == null) {
+            return;
+        }
+        DocumentFile packRoot = FirmwarePack.findPackRoot(root);
+        if (packRoot != null) {
+            packSelection = path;
+            packSet = true;
+            mode = INSTALL_MODE.FIRMWARE_PACK_FOLDER;
+            tvPack.setText(path);
+            installFirmwarePack();
+            return;
+        }
         DocumentFile[] dfList = root.listFiles();
         ArrayList<String> paths = new ArrayList<>();
         ArrayList<String> names = new ArrayList<>();
         for (DocumentFile df : dfList) {
             String name = df.getName();
-            if (name != null && name.endsWith(".vpl")) {
+            if (name != null && name.toLowerCase(Locale.ROOT).endsWith(".vpl")) {
                 paths.add(df.getUri().toString());
                 names.add(name);
             }
@@ -265,7 +345,27 @@ public class DeviceListFragment extends Fragment {
                     })
                     .create();
             builder.show();
+        } else {
+            Toast.makeText(getContext(), R.string.install_device_vpl_invalid_msg, Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void onPackZipResult(String path) {
+        if (path == null) {
+            return;
+        }
+        packSelection = path;
+        packSet = true;
+        tvPack.setText(path);
+    }
+
+    private void onPackFolderResult(String path) {
+        if (path == null) {
+            return;
+        }
+        packSelection = path;
+        packSet = true;
+        tvPack.setText(path);
     }
 
     private void onRpkgResult(String path) {
@@ -298,8 +398,92 @@ public class DeviceListFragment extends Fragment {
         deviceAdapter.notifyDataSetChanged();
     }
 
+    private ProgressDialog showProgress() {
+        Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return null;
+        }
+        ProgressDialog dialog = new ProgressDialog(activity);
+        dialog.setIndeterminate(true);
+        dialog.setProgressStyle(ProgressDialog.STYLE_SPINNER);
+        dialog.setCancelable(false);
+        dialog.setMessage(getText(R.string.processing));
+        dialog.show();
+        return dialog;
+    }
+
+    private void dismissQuietly(@Nullable ProgressDialog dialog) {
+        if (dialog == null || !dialog.isShowing()) {
+            return;
+        }
+        Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        try {
+            dialog.dismiss();
+        } catch (IllegalArgumentException ignored) {
+        }
+    }
+
+    private void installFirmwarePack() {
+        if (!packSet || packSelection == null) {
+            Toast.makeText(getContext(), R.string.error, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ProgressDialog dialog = showProgress();
+        Context app = requireContext().getApplicationContext();
+        File dataDir = new File(Emulator.getEmulatorDir(), "data");
+        String selected = packSelection;
+        INSTALL_MODE selectedMode = mode;
+
+        disposables.add(Completable.fromAction(() -> {
+            if (selectedMode == INSTALL_MODE.FIRMWARE_PACK_ZIP) {
+                FirmwarePack.installFromZipPath(app, selected, dataDir);
+            } else if (NGageLibrary.isContentUri(selected)) {
+                DocumentFile root = DocumentFile.fromTreeUri(app, Uri.parse(selected));
+                DocumentFile packRoot = FirmwarePack.findPackRoot(root);
+                if (packRoot == null) {
+                    throw new IllegalArgumentException("No devices.yml + drives folder found in the selected folder.");
+                }
+                FirmwarePack.installFromDocument(app, packRoot, dataDir);
+            } else {
+                File packRoot = FirmwarePack.findPackRoot(new File(selected));
+                if (packRoot == null) {
+                    throw new IllegalArgumentException("No devices.yml + drives folder found in the selected folder.");
+                }
+                FirmwarePack.installFromFolder(packRoot, dataDir);
+            }
+        }).subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribeWith(new DisposableCompletableObserver() {
+                    @Override
+                    public void onComplete() {
+                        dismissQuietly(dialog);
+                        NGageLibrary.setFullMode(app, true);
+                        Toast.makeText(app, R.string.completed, Toast.LENGTH_SHORT).show();
+                        AppUtils.restart(app);
+                    }
+
+                    @Override
+                    public void onError(@NonNull Throwable e) {
+                        dismissQuietly(dialog);
+                        if (!isAdded()) {
+                            return;
+                        }
+                        String detail = e.getMessage() != null ? "\n" + e.getMessage() : "";
+                        Toast.makeText(getContext(), getString(R.string.fail_to_install_preconfigured_pack) + detail,
+                                Toast.LENGTH_LONG).show();
+                    }
+                }));
+    }
+
     @SuppressLint("CheckResult")
     private void installDevice() {
+        if (mode == INSTALL_MODE.FIRMWARE_PACK_ZIP || mode == INSTALL_MODE.FIRMWARE_PACK_FOLDER) {
+            installFirmwarePack();
+            return;
+        }
         if (mode == INSTALL_MODE.DEVICE_DUMP && ((needRpkg && !rpkgSet) || !romSet)) {
             Toast.makeText(getContext(), R.string.error, Toast.LENGTH_SHORT).show();
             return;
@@ -307,28 +491,27 @@ public class DeviceListFragment extends Fragment {
             Toast.makeText(getContext(), R.string.error, Toast.LENGTH_SHORT).show();
             return;
         }
-        ProgressDialog dialog = new ProgressDialog(getActivity());
-        dialog.setIndeterminate(true);
-        dialog.setProgressStyle(ProgressDialog.STYLE_SPINNER);
-        dialog.setCancelable(false);
-        dialog.setMessage(getText(R.string.processing));
-        dialog.show();
+        ProgressDialog dialog = showProgress();
         Completable completable;
         boolean isolateDrives = cbIsolateDrives.isChecked();
         if (mode == INSTALL_MODE.DEVICE_DUMP) {
-            String rpkg = tvRPKG.getText().toString();
+            String rpkg = needRpkg ? tvRPKG.getText().toString() : "";
             String rom = tvROM.getText().toString();
             completable = Emulator.subscribeInstallDevice(rpkg, rom, true, isolateDrives);
         } else {
             String vplPath = tvVPL.getText().toString();
             completable = Emulator.subscribeInstallDevice("", vplPath, false, isolateDrives);
         }
-        completable.subscribeOn(Schedulers.io())
+        disposables.add(completable.subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribeWith(new DisposableCompletableObserver() {
                     @Override
                     public void onComplete() {
-                        dialog.cancel();
+                        dismissQuietly(dialog);
+                        if (!isAdded()) {
+                            return;
+                        }
+                        NGageLibrary.setFullMode(requireContext(), true);
                         updateDeviceList();
                         getParentFragmentManager().setFragmentResult(KEY_RESTART, new Bundle());
 
@@ -337,9 +520,16 @@ public class DeviceListFragment extends Fragment {
 
                     @Override
                     public void onError(@NonNull Throwable e) {
-                        dialog.cancel();
+                        dismissQuietly(dialog);
+                        if (!isAdded()) {
+                            return;
+                        }
 
-                        int code = Integer.parseInt(e.getMessage());
+                        int code = -1;
+                        try {
+                            code = Integer.parseInt(e.getMessage());
+                        } catch (NumberFormatException ignored) {
+                        }
                         CharSequence errorToDisplay = getText(R.string.error);
 
                         switch (code) {
@@ -363,6 +553,10 @@ public class DeviceListFragment extends Fragment {
                                 errorToDisplay = getText(R.string.install_rpkg_corrupt);
                                 break;
 
+                            case Emulator.INSTALL_DEVICE_ERROR_ROM_FAIL_TO_COPY:
+                                errorToDisplay = getText(R.string.install_rom_fail_to_copy);
+                                break;
+
                             case Emulator.INSTALL_DEVICE_ERROR_VPL_FILE_INVALID:
                                 errorToDisplay = getText(R.string.install_device_vpl_invalid_msg);
                                 break;
@@ -380,12 +574,15 @@ public class DeviceListFragment extends Fragment {
                                 break;
 
                             default:
+                                if (e.getMessage() != null && !e.getMessage().isEmpty()) {
+                                    errorToDisplay = getString(R.string.error) + " (" + e.getMessage() + ")";
+                                }
                                 break;
                         }
 
                         Toast.makeText(getContext(), errorToDisplay, Toast.LENGTH_LONG).show();
                     }
-                });
+                }));
     }
 
     @Override

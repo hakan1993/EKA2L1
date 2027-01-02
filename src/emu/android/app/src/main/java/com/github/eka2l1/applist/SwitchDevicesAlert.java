@@ -83,6 +83,7 @@ public class SwitchDevicesAlert extends DialogFragment {
                 Toast.makeText(getActivity(), R.string.completed, Toast.LENGTH_SHORT).show();
 
                 Emulator.setCurrentDevice(i, false);
+                com.github.eka2l1.ngage.NGageLibrary.setFullMode(requireContext(), true);
                 getParentFragmentManager().setFragmentResult(KEY_RESTART_IMMEDIATELY, new Bundle());
             }
 

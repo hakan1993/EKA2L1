@@ -40,7 +40,7 @@ import java.util.zip.ZipInputStream;
  * drives/z/&lt;firmware code&gt;/ and roms/&lt;firmware code&gt;/SYM.ROM. It is merged into the
  * emulator's own data folder, so devices already installed stay.
  */
-final class FirmwarePack {
+public final class FirmwarePack {
     static final String DEVICES_FILE = "devices.yml";
 
     private FirmwarePack() {
@@ -52,7 +52,7 @@ final class FirmwarePack {
      * Finds the pack root (the folder holding devices.yml) from whatever folder the user
      * picked: the Data folder itself, its parent, or a folder inside it such as roms/RH-29.
      */
-    static File findPackRoot(File picked) {
+    public static File findPackRoot(File picked) {
         if (picked == null) {
             return null;
         }
@@ -75,7 +75,7 @@ final class FirmwarePack {
                 && childIgnoreCase(dir, "drives") != null;
     }
 
-    static DocumentFile findPackRoot(DocumentFile picked) {
+    public static DocumentFile findPackRoot(DocumentFile picked) {
         if (picked == null) {
             return null;
         }
@@ -206,7 +206,7 @@ final class FirmwarePack {
     // ------------------------------------------------------------ installation
 
     /** Merges the pack at {@code packRoot} into {@code dataDir}. */
-    static void installFromFolder(File packRoot, File dataDir) throws IOException {
+    public static void installFromFolder(File packRoot, File dataDir) throws IOException {
         if (!dataDir.isDirectory() && !dataDir.mkdirs()) {
             throw new IOException("Cannot create folder " + dataDir);
         }
@@ -223,7 +223,7 @@ final class FirmwarePack {
                 File[] codes = child.listFiles();
                 if (codes != null) {
                     for (File code : codes) {
-                        String name = code.isDirectory() ? code.getName().toLowerCase(java.util.Locale.ROOT) : code.getName();
+                        String name = code.isDirectory() ? code.getName().toLowerCase(Locale.ROOT) : code.getName();
                         copyRecursive(code, new File(romsOut, name));
                     }
                 }
@@ -234,7 +234,7 @@ final class FirmwarePack {
     }
 
     /** Copies a pack reachable only through SAF into {@code dataDir}. */
-    static void installFromDocument(Context context, DocumentFile packRoot, File dataDir) throws IOException {
+    public static void installFromDocument(Context context, DocumentFile packRoot, File dataDir) throws IOException {
         File staging = new File(dataDir.getParentFile(), "ngstation_pack_tmp");
         FileUtils.deleteDirectory(staging);
         try {
@@ -246,7 +246,7 @@ final class FirmwarePack {
     }
 
     /** Unpacks a zipped pack (as shared around for EKA2L1) and merges it into {@code dataDir}. */
-    static void installFromZip(Context context, Uri zipUri, File dataDir) throws IOException {
+    public static void installFromZip(Context context, Uri zipUri, File dataDir) throws IOException {
         try (InputStream input = context.getContentResolver().openInputStream(zipUri)) {
             if (input == null) {
                 throw new IOException("Cannot open the ZIP file");
@@ -255,9 +255,18 @@ final class FirmwarePack {
         }
     }
 
-    static void installFromZipFile(File zip, File dataDir) throws IOException {
+    public static void installFromZipFile(File zip, File dataDir) throws IOException {
         try (InputStream input = new FileInputStream(zip)) {
             installFromZipStream(input, dataDir);
+        }
+    }
+
+    /** Unpacks a zipped pack from either a filesystem path or a SAF content URI. */
+    public static void installFromZipPath(Context context, String pathOrUri, File dataDir) throws IOException {
+        if (pathOrUri != null && pathOrUri.startsWith("content://")) {
+            installFromZip(context, Uri.parse(pathOrUri), dataDir);
+        } else {
+            installFromZipFile(new File(pathOrUri), dataDir);
         }
     }
 

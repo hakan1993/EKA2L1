@@ -403,63 +403,69 @@ public class AppsListFragment extends Fragment {
     }
 
     @SuppressLint("CheckResult")
-    private void extractPreconfiguredPack(String inputPath, String destPath, String destPathTemp) {
-        InputStream sourceZipStream;
-
-        try {
-            sourceZipStream = getContext().getContentResolver().openInputStream(Uri.parse(inputPath));
-        } catch (FileNotFoundException ex) {
-            Toast.makeText(getContext(), R.string.fail_to_install_preconfigured_pack, Toast.LENGTH_LONG).show();
+    private void extractPreconfiguredPack(String inputPath, boolean replaceExisting) {
+        android.app.Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
             return;
         }
-
-        ProgressDialog dialog = new ProgressDialog(getActivity());
+        ProgressDialog dialog = new ProgressDialog(activity);
         dialog.setIndeterminate(true);
         dialog.setProgressStyle(ProgressDialog.STYLE_SPINNER);
         dialog.setCancelable(false);
         dialog.setMessage(getText(R.string.processing));
         dialog.show();
 
-        Single<Boolean> extractPackSingle = Single.create(emitter -> {
-           try {
-               ZipUtils.unzip(sourceZipStream, new File(destPathTemp));
+        Context app = requireContext().getApplicationContext();
+        File dataDir = new File(Emulator.getEmulatorDir(), "data");
+        File backupDir = new File(Emulator.getEmulatorDir(), "data_backup_tmp");
 
-               if (destPath != null) {
-                    File destRealFile = new File(destPath);
-                    FileUtils.deleteDirectory(destRealFile);
-
-                    new File(destPathTemp + "/data").renameTo(destRealFile);
-                    FileUtils.deleteDirectory(new File(destPathTemp));
-               }
-           } catch (IOException io)
-           {
-               // Delete temporary folder
-               FileUtils.deleteDirectory(new File(destPathTemp));
-               emitter.onError(io);
-               return;
-           }
-
-           emitter.onSuccess(true);
-        });
-
-        extractPackSingle.subscribeOn(Schedulers.io())
+        compositeDisposable.add(Single.fromCallable(() -> {
+            if (replaceExisting && dataDir.exists()) {
+                FileUtils.deleteDirectory(backupDir);
+                if (!dataDir.renameTo(backupDir)) {
+                    throw new IOException("Cannot back up existing data folder");
+                }
+                try {
+                    com.github.eka2l1.ngage.FirmwarePack.installFromZipPath(app, inputPath, dataDir);
+                    FileUtils.deleteDirectory(backupDir);
+                } catch (IOException ex) {
+                    FileUtils.deleteDirectory(dataDir);
+                    backupDir.renameTo(dataDir);
+                    throw ex;
+                }
+            } else {
+                com.github.eka2l1.ngage.FirmwarePack.installFromZipPath(app, inputPath, dataDir);
+            }
+            return true;
+        }).subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribeWith(new DisposableSingleObserver<Boolean>() {
-                    @SuppressLint("CheckResult")
                     @Override
                     public void onSuccess(@NonNull Boolean result) {
-                        Toast.makeText(getContext(), R.string.completed, Toast.LENGTH_SHORT).show();
-                        dialog.cancel();
-
-                        restart();
+                        android.app.Activity act = getActivity();
+                        if (act != null && !act.isFinishing() && !act.isDestroyed() && dialog.isShowing()) {
+                            dialog.dismiss();
+                        }
+                        Toast.makeText(app, R.string.completed, Toast.LENGTH_SHORT).show();
+                        AppUtils.restart(app);
                     }
 
                     @Override
                     public void onError(@NonNull Throwable e) {
-                        Toast.makeText(getContext(), (destPath != null) ? R.string.fail_to_install_preconfigured_pack_and_rollback : R.string.fail_to_install_preconfigured_pack, Toast.LENGTH_LONG).show();
-                        dialog.cancel();
+                        android.app.Activity act = getActivity();
+                        if (act != null && !act.isFinishing() && !act.isDestroyed() && dialog.isShowing()) {
+                            dialog.dismiss();
+                        }
+                        if (!isAdded()) {
+                            return;
+                        }
+                        String detail = e.getMessage() != null ? "\n" + e.getMessage() : "";
+                        Toast.makeText(getContext(),
+                                getString(replaceExisting ? R.string.fail_to_install_preconfigured_pack_and_rollback
+                                        : R.string.fail_to_install_preconfigured_pack) + detail,
+                                Toast.LENGTH_LONG).show();
                     }
-                });
+                }));
     }
 
     private void onPreconfiguredPackZIPResult(String sourcePath) {
@@ -467,35 +473,32 @@ public class AppsListFragment extends Fragment {
             return;
         }
 
-        String dataFolderPath = Emulator.getEmulatorDir() + "/data";
-        String dataFolderPathTemp = Emulator.getEmulatorDir() + "/data_temp";
-
-        File dataFolder = new File(dataFolderPath);
-
+        File dataFolder = new File(Emulator.getEmulatorDir(), "data");
         if (dataFolder.exists()) {
-            new AlertDialog.Builder(getContext())
-                    .setTitle(R.string.delete_existing_data_title)
-                    .setMessage(R.string.delete_existing_data)
-                    .setPositiveButton(android.R.string.yes, (d, i) -> {
-                        extractPreconfiguredPack(sourcePath, dataFolderPath, dataFolderPathTemp);
-                    })
-                    .setNegativeButton(android.R.string.cancel, (d, i) -> {
-                        Toast.makeText(getContext(), R.string.cancelled, Toast.LENGTH_SHORT).show();
-                    })
+            new AlertDialog.Builder(requireContext())
+                    .setTitle(R.string.preconfigured_pack)
+                    .setMessage(R.string.install_device_pack_note)
+                    .setPositiveButton(R.string.merge_pack, (d, i) -> extractPreconfiguredPack(sourcePath, false))
+                    .setNeutralButton(R.string.replace_pack, (d, i) -> extractPreconfiguredPack(sourcePath, true))
+                    .setNegativeButton(android.R.string.cancel, (d, i) ->
+                            Toast.makeText(getContext(), R.string.cancelled, Toast.LENGTH_SHORT).show())
                     .show();
         } else {
-            extractPreconfiguredPack(sourcePath, null, Emulator.getEmulatorDir());
+            extractPreconfiguredPack(sourcePath, false);
         }
     }
 
     private void openPreconfiguredZIPFilePicker() {
-        openPreconfiguredPackZIPLauncher.launch(new String[] { "*.zip" });
+        openPreconfiguredPackZIPLauncher.launch(new String[]{".zip", ".ZIP"});
     }
+
+    private static final int MENU_BACK_TO_NGSTATION = 9001;
 
     @Override
     public void onCreateOptionsMenu(@NonNull Menu menu, @NonNull MenuInflater inflater) {
         super.onCreateOptionsMenu(menu, inflater);
         inflater.inflate(R.menu.main, menu);
+        menu.add(Menu.NONE, MENU_BACK_TO_NGSTATION, Menu.CATEGORY_SECONDARY, R.string.back_to_ngstation);
         final MenuItem searchItem = menu.findItem(R.id.action_search);
         SearchView searchView = (SearchView) searchItem.getActionView();
         Disposable searchViewDisposable = Observable.create((ObservableOnSubscribe<String>) emitter -> {
@@ -541,7 +544,15 @@ public class AppsListFragment extends Fragment {
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
         int itemId = item.getItemId();
-        if (itemId == R.id.action_about) {
+        if (itemId == MENU_BACK_TO_NGSTATION) {
+            com.github.eka2l1.ngage.NGageLibrary.setFullMode(requireContext(), false);
+            getParentFragmentManager().popBackStackImmediate(null,
+                    androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE);
+            getParentFragmentManager().beginTransaction()
+                    .replace(R.id.container, new com.github.eka2l1.ngage.LibraryFragment())
+                    .commit();
+            return true;
+        } else if (itemId == R.id.action_about) {
             AboutDialogFragment aboutDialogFragment = new AboutDialogFragment();
             aboutDialogFragment.show(getParentFragmentManager(), "about");
         } else if (itemId == R.id.action_settings) {

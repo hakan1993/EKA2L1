@@ -96,10 +96,16 @@ public class MainActivity extends BaseActivity {
         if (fragmentManager.findFragmentById(R.id.container) != null) {
             return;
         }
-        // NGStation: the game library is the home screen; the first run goes through setup.
-        Fragment home = NGageLibrary.isSetupDone(this)
-                ? new LibraryFragment()
-                : new SetupWizardFragment();
+        // NGStation: stay in Full EKA2L1 mode across restarts (e.g. after installing/switching
+        // S60v1/S60v2 devices), otherwise open the game library (or first-run setup).
+        Fragment home;
+        if (!NGageLibrary.isSetupDone(this)) {
+            home = new SetupWizardFragment();
+        } else if (NGageLibrary.isFullMode(this)) {
+            home = new com.github.eka2l1.applist.AppsListFragment();
+        } else {
+            home = new LibraryFragment();
+        }
         fragmentManager.beginTransaction()
                 .replace(R.id.container, home).commitNowAllowingStateLoss();
     }

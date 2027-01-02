@@ -56,6 +56,14 @@
     <string name="path_to_rom">Path to ROM</string>
     <string name="firmware">Firmware</string>
     <string name="path_to_firmware">Path to VPL</string>
+    <string name="firmware_pack_zip">Firmware pack (ZIP)</string>
+    <string name="firmware_pack_folder">Firmware pack (Data folder)</string>
+    <string name="choose_firmware_pack">Choose pack</string>
+    <string name="path_to_firmware_pack">Path to firmware pack ZIP or Data folder</string>
+    <string name="install_device_pack_note">Supports S60v1, S60v2 and higher firmware packs (Data folder or ZIP). Existing devices are kept when merged.</string>
+    <string name="merge_pack">Merge (keep existing)</string>
+    <string name="replace_pack">Replace all</string>
+    <string name="back_to_ngstation">Back to NGStation library</string>
     <string name="install_method">Install method</string>
     <string name="enter_new_name">Enter new name</string>
     <string name="mode">Mode</string>
