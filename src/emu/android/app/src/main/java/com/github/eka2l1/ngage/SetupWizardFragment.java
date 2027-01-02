@@ -408,12 +408,35 @@ public class SetupWizardFragment extends Fragment {
         installPack(job, "Copying the firmware pack… this can take a few minutes.");
     }
 
-    private void installPack(PackJob job, String message) {
-        ProgressDialog dialog = new ProgressDialog(getActivity());
+    private ProgressDialog showProgress(String message) {
+        android.app.Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return null;
+        }
+        ProgressDialog dialog = new ProgressDialog(activity);
         dialog.setIndeterminate(true);
         dialog.setCancelable(false);
         dialog.setMessage(message);
         dialog.show();
+        return dialog;
+    }
+
+    private void dismissQuietly(@Nullable ProgressDialog dialog) {
+        if (dialog == null || !dialog.isShowing()) {
+            return;
+        }
+        android.app.Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        try {
+            dialog.dismiss();
+        } catch (IllegalArgumentException ignored) {
+        }
+    }
+
+    private void installPack(PackJob job, String message) {
+        ProgressDialog dialog = showProgress(message);
 
         Context app = requireContext().getApplicationContext();
         // Only files are copied here. The core reads devices.yml at start-up, so the new
@@ -425,14 +448,17 @@ public class SetupWizardFragment extends Fragment {
                 .subscribeWith(new DisposableCompletableObserver() {
                     @Override
                     public void onComplete() {
-                        dialog.dismiss();
+                        dismissQuietly(dialog);
                         Toast.makeText(app, "Firmware installed. Restarting…", Toast.LENGTH_SHORT).show();
                         AppUtils.restart(app);
                     }
 
                     @Override
                     public void onError(@NonNull Throwable e) {
-                        dialog.dismiss();
+                        dismissQuietly(dialog);
+                        if (!isAdded()) {
+                            return;
+                        }
                         showError("Failed to install the firmware pack: " + e.getMessage());
                     }
                 }));
@@ -497,11 +523,7 @@ public class SetupWizardFragment extends Fragment {
             return;
         }
 
-        ProgressDialog dialog = new ProgressDialog(getActivity());
-        dialog.setIndeterminate(true);
-        dialog.setCancelable(false);
-        dialog.setMessage("Installing firmware… this can take a few minutes.");
-        dialog.show();
+        ProgressDialog dialog = showProgress("Installing firmware… this can take a few minutes.");
 
         disposables.add(Emulator.subscribeInstallDevice(rpkgPath, romPath, installRpkg, false)
                 .subscribeOn(Schedulers.io())
@@ -509,14 +531,20 @@ public class SetupWizardFragment extends Fragment {
                 .subscribeWith(new DisposableCompletableObserver() {
                     @Override
                     public void onComplete() {
-                        dialog.dismiss();
+                        dismissQuietly(dialog);
+                        if (!isAdded()) {
+                            return;
+                        }
                         Toast.makeText(getContext(), "Firmware installed", Toast.LENGTH_SHORT).show();
                         refresh();
                     }
 
                     @Override
                     public void onError(@NonNull Throwable e) {
-                        dialog.dismiss();
+                        dismissQuietly(dialog);
+                        if (!isAdded()) {
+                            return;
+                        }
                         int code = -1;
                         try {
                             code = Integer.parseInt(e.getMessage());
@@ -615,6 +643,9 @@ public class SetupWizardFragment extends Fragment {
     }
 
     private void showError(String message) {
+        if (!isAdded()) {
+            return;
+        }
         new AlertDialog.Builder(requireContext())
                 .setTitle("Something went wrong")
                 .setMessage(message)

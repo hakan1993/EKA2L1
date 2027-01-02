@@ -173,7 +173,7 @@ public final class NGageLibrary {
         }
         if (isContentUri(dir)) {
             DocumentFile root = DocumentFile.fromTreeUri(context, Uri.parse(dir));
-            return root == null ? new ArrayList<>() : scanDocument(root);
+            return root == null ? new ArrayList<>() : scanDocument(context, root);
         }
         return scanFile(new File(dir));
     }
@@ -197,6 +197,9 @@ public final class NGageLibrary {
                 String inner = findInnerName(child);
                 if (inner != null) {
                     games.add(new NGageGame(child.getName(), inner, child.getAbsolutePath(), false));
+                    continue;
+                }
+                if (child.getName().equalsIgnoreCase("firmware")) {
                     continue;
                 }
                 File[] grand = child.listFiles();
@@ -255,7 +258,7 @@ public final class NGageLibrary {
         return null;
     }
 
-    private static List<NGageGame> scanDocument(DocumentFile root) {
+    private static List<NGageGame> scanDocument(Context context, DocumentFile root) {
         List<NGageGame> games = new ArrayList<>();
         String rootInner = findInnerName(root);
         if (rootInner != null) {
@@ -273,6 +276,9 @@ public final class NGageLibrary {
                     games.add(new NGageGame(nameOf(child), inner, child.getUri().toString(), false));
                     continue;
                 }
+                if (nameOf(child).equalsIgnoreCase("firmware")) {
+                    continue;
+                }
                 for (DocumentFile g : child.listFiles()) {
                     if (!g.isDirectory()) {
                         continue;
@@ -283,7 +289,7 @@ public final class NGageLibrary {
                         break;
                     }
                 }
-            } else if (isArchiveName(nameOf(child))) {
+            } else if (isArchiveName(nameOf(child)) && !FirmwarePack.isPackZip(context, child.getUri())) {
                 games.add(new NGageGame(stripExtension(nameOf(child)), null, child.getUri().toString(), true));
             }
         }
