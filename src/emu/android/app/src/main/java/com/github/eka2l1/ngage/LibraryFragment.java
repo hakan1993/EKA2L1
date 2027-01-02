@@ -431,6 +431,10 @@ public class LibraryFragment extends Fragment {
      * when the process is about to restart to switch devices.
      */
     private boolean ensureNGageDevice() {
+        Context ctx = getContext();
+        if (ctx != null && NGageLibrary.isFullMode(ctx)) {
+            return true;
+        }
         String[] names = Emulator.getDevices();
         String[] codes = Emulator.getDeviceFirmwareCodes();
         if (names == null || names.length < 2) {
@@ -687,6 +691,7 @@ public class LibraryFragment extends Fragment {
                 openFragment(new SetupWizardFragment());
                 return true;
             case MENU_ADVANCED:
+                NGageLibrary.setFullMode(requireContext(), true);
                 openFragment(new AppsListFragment());
                 return true;
             default:

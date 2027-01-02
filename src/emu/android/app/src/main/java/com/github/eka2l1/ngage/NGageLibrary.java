@@ -38,6 +38,7 @@ public final class NGageLibrary {
     private static final String KEY_PENDING_PATH = "pending_path";
     private static final String KEY_PENDING_BEFORE = "pending_before";
     private static final String KEY_SETUP_DONE = "setup_done";
+    private static final String KEY_FULL_MODE = "full_mode";
 
     private NGageLibrary() {
     }
@@ -62,6 +63,14 @@ public final class NGageLibrary {
 
     public static void setSetupDone(Context context, boolean done) {
         prefs(context).edit().putBoolean(KEY_SETUP_DONE, done).commit();
+    }
+
+    public static boolean isFullMode(Context context) {
+        return prefs(context).getBoolean(KEY_FULL_MODE, false);
+    }
+
+    public static void setFullMode(Context context, boolean fullMode) {
+        prefs(context).edit().putBoolean(KEY_FULL_MODE, fullMode).commit();
     }
 
     public static long getMappedUid(Context context, String gamePath) {
