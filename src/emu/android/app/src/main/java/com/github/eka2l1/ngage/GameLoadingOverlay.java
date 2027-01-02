@@ -56,6 +56,7 @@ public final class GameLoadingOverlay {
     private final long startedAt = System.currentTimeMillis();
     private Bitmap sample;
     private boolean polling;
+    private boolean copyInFlight;
     private boolean dismissed;
 
     private GameLoadingOverlay(Activity activity, SurfaceView surface, String title) {
@@ -116,8 +117,22 @@ public final class GameLoadingOverlay {
         handler.postDelayed(this::tick, POLL_MS);
     }
 
+    private boolean isActivityGone() {
+        return activity.isFinishing() || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed());
+    }
+
+    private void recycleSampleIfIdle() {
+        if (!copyInFlight && sample != null) {
+            if (!sample.isRecycled()) {
+                sample.recycle();
+            }
+            sample = null;
+        }
+    }
+
     private void tick() {
-        if (dismissed) {
+        if (dismissed || isActivityGone()) {
+            dismiss();
             return;
         }
         long elapsed = System.currentTimeMillis() - startedAt;
@@ -145,14 +160,22 @@ public final class GameLoadingOverlay {
             sample = Bitmap.createBitmap(SAMPLE_W, SAMPLE_H, Bitmap.Config.ARGB_8888);
         }
         try {
+            copyInFlight = true;
             PixelCopy.request(surface, sample, result -> {
-                if (result == PixelCopy.SUCCESS && hasContent(sample)) {
+                copyInFlight = false;
+                if (dismissed || isActivityGone()) {
+                    recycleSampleIfIdle();
+                    dismiss();
+                    return;
+                }
+                if (result == PixelCopy.SUCCESS && sample != null && !sample.isRecycled() && hasContent(sample)) {
                     dismiss();
                 } else {
                     handler.postDelayed(this::tick, POLL_MS);
                 }
             }, handler);
         } catch (IllegalArgumentException e) {
+            copyInFlight = false;
             handler.postDelayed(this::tick, POLL_MS);
         }
     }
@@ -173,10 +196,21 @@ public final class GameLoadingOverlay {
 
     public void dismiss() {
         if (dismissed) {
+            recycleSampleIfIdle();
             return;
         }
         dismissed = true;
         handler.removeCallbacksAndMessages(null);
+        recycleSampleIfIdle();
+        if (isActivityGone()) {
+            root.animate().cancel();
+            root.setVisibility(View.GONE);
+            ViewGroup parent = (ViewGroup) root.getParent();
+            if (parent != null) {
+                parent.removeView(root);
+            }
+            return;
+        }
         root.animate().alpha(0f).setDuration(250).withEndAction(() -> {
             root.setVisibility(View.GONE);
             ViewGroup parent = (ViewGroup) root.getParent();

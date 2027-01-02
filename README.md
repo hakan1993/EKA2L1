@@ -3,9 +3,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/JenabB/EKA2L1/releases/download/ngstation-latest/NGStation.apk"><b>Download the APK</b></a>
+  <a href="https://github.com/hakan1993/NGstation/releases/download/ngstation-latest/NGStation.apk"><b>Download the APK</b></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/JenabB/EKA2L1/releases/tag/ngstation-latest">Release notes</a>
+  <a href="https://github.com/hakan1993/NGstation/releases/tag/ngstation-latest">Release notes</a>
   &nbsp;·&nbsp;
   <a href="#getting-started">Getting started</a>
 </p>
@@ -52,11 +52,11 @@ Everything EKA2L1 can run, NGStation runs the same way: the emulation core is un
 - **Fixes over the stock Android front end**: on-screen keys are drawn opaque next to the game (they used to count the whole screen as the game and stay translucent), and setup no longer crashes by querying the core before it has started.
 - **English everywhere**, whatever the phone's language.
 - **Smaller download** (about 23 MB, down from about 30 MB): unused barcode scanning and camera modules removed, debugging guides no longer bundled.
-- **Installs next to the official EKA2L1** (separate app id), and **builds itself**: every push produces a signed APK on the [`ngstation-latest`](https://github.com/JenabB/EKA2L1/releases/tag/ngstation-latest) release.
+- **Installs next to the official EKA2L1** (separate app id), and **builds itself**: every push produces a signed APK on the [`ngstation-latest`](https://github.com/hakan1993/NGstation/releases/tag/ngstation-latest) release.
 
 ## Getting started
 
-1. **Install** [`NGStation.apk`](https://github.com/JenabB/EKA2L1/releases/download/ngstation-latest/NGStation.apk) (allow installing from unknown sources if asked).
+1. **Install** [`NGStation.apk`](https://github.com/hakan1993/NGstation/releases/download/ngstation-latest/NGStation.apk) (allow installing from unknown sources if asked).
 2. **Open it and allow file access.** The app creates `Games/N-Gage` and `Games/N-Gage/Firmware`.
 3. **Add firmware:** copy your firmware pack ZIP into `Games/N-Gage/Firmware` and reopen the app.
 4. **Add games:** copy each game into `Games/N-Gage`, as a folder or a `.zip`.

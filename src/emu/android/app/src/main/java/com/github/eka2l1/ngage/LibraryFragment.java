@@ -99,6 +99,7 @@ public class LibraryFragment extends Fragment {
     private TextView emptyText;
     private GridView grid;
     private NGageGame contextGame;
+    private boolean loaded;
 
     private final ActivityResultLauncher<Void> gamesPathPicker =
             registerForActivityResult(new PickDirResultContract(), this::onGamesFolder);
@@ -216,6 +217,11 @@ public class LibraryFragment extends Fragment {
             actionBar.setDisplayHomeAsUpEnabled(false);
         }
         Ui.applyChrome(activity, actionBar, "Library");
+        if (loaded) {
+            sortGames();
+            adapter.notifyDataSetChanged();
+            updateHeader();
+        }
     }
 
     @Override
@@ -231,6 +237,33 @@ public class LibraryFragment extends Fragment {
         List<NGageGame> games;
     }
 
+    private ProgressDialog showProgress(String message) {
+        android.app.Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return null;
+        }
+        ProgressDialog dialog = new ProgressDialog(activity);
+        dialog.setIndeterminate(true);
+        dialog.setCancelable(false);
+        dialog.setMessage(message);
+        dialog.show();
+        return dialog;
+    }
+
+    private void dismissQuietly(@Nullable ProgressDialog dialog) {
+        if (dialog == null || !dialog.isShowing()) {
+            return;
+        }
+        android.app.Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        try {
+            dialog.dismiss();
+        } catch (IllegalArgumentException ignored) {
+        }
+    }
+
     private void load() {
         Context app = requireContext().getApplicationContext();
         if (NGageLibrary.getGamesDir(app) == null && FileUtils.hasDirectStorageAccess()) {
@@ -241,11 +274,7 @@ public class LibraryFragment extends Fragment {
         }
         String dir = NGageLibrary.getGamesDir(app);
 
-        ProgressDialog dialog = new ProgressDialog(getActivity());
-        dialog.setIndeterminate(true);
-        dialog.setCancelable(false);
-        dialog.setMessage("Loading library…");
-        dialog.show();
+        ProgressDialog dialog = showProgress("Loading library…");
 
         Single<LoadResult> single = Single.fromCallable(() -> {
             LoadResult result = new LoadResult();
@@ -261,7 +290,11 @@ public class LibraryFragment extends Fragment {
                 .subscribeWith(new DisposableSingleObserver<LoadResult>() {
                     @Override
                     public void onSuccess(@NonNull LoadResult result) {
-                        dialog.dismiss();
+                        dismissQuietly(dialog);
+                        if (!isAdded()) {
+                            return;
+                        }
+                        loaded = true;
                         installedApps.clear();
                         installedApps.addAll(result.apps);
                         games.clear();
@@ -278,7 +311,10 @@ public class LibraryFragment extends Fragment {
 
                     @Override
                     public void onError(@NonNull Throwable e) {
-                        dialog.dismiss();
+                        dismissQuietly(dialog);
+                        if (!isAdded()) {
+                            return;
+                        }
                         onCoreUnavailable();
                     }
                 }));
@@ -286,7 +322,10 @@ public class LibraryFragment extends Fragment {
 
     /** Recently played first, then by name. */
     private void sortGames() {
-        Context ctx = requireContext();
+        Context ctx = getContext();
+        if (ctx == null) {
+            return;
+        }
         for (NGageGame g : games) {
             g.lastPlayed = NGageLibrary.getLastPlayed(ctx, g.path);
         }
@@ -427,12 +466,18 @@ public class LibraryFragment extends Fragment {
     // ------------------------------------------------------------------ launch
 
     private void onGameClicked(NGageGame game) {
-        NGageLibrary.setLastPlayed(requireContext(), game.path, System.currentTimeMillis());
         if (game.isInstalled()) {
+            recordPlayed(game);
             launch(game.uid, game.displayTitle);
         } else {
             install(game);
         }
+    }
+
+    private void recordPlayed(NGageGame game) {
+        long now = System.currentTimeMillis();
+        game.lastPlayed = now;
+        NGageLibrary.setLastPlayed(requireContext(), game.path, now);
     }
 
     private void launch(long uid, String title) {
@@ -448,11 +493,8 @@ public class LibraryFragment extends Fragment {
             before.add(item.getUid());
         }
 
-        ProgressDialog dialog = new ProgressDialog(getActivity());
-        dialog.setIndeterminate(true);
-        dialog.setCancelable(false);
-        dialog.setMessage("Installing " + game.displayTitle + "…\nOnly needed once; next time it starts straight away.");
-        dialog.show();
+        ProgressDialog dialog = showProgress("Installing " + game.displayTitle
+                + "…\nOnly needed once; next time it starts straight away.");
 
         Context app = requireContext().getApplicationContext();
         disposables.add(Single.fromCallable(() -> Emulator.installNGageGame(game.path))
@@ -461,7 +503,7 @@ public class LibraryFragment extends Fragment {
                 .subscribeWith(new DisposableSingleObserver<Integer>() {
                     @Override
                     public void onSuccess(@NonNull Integer code) {
-                        dialog.dismiss();
+                        dismissQuietly(dialog);
                         if (code != Emulator.INSTALL_NG_GAME_ERROR_NONE) {
                             showError(describeGameError(code));
                             return;
@@ -474,7 +516,7 @@ public class LibraryFragment extends Fragment {
 
                     @Override
                     public void onError(@NonNull Throwable e) {
-                        dialog.dismiss();
+                        dismissQuietly(dialog);
                         showError("Failed to install the game: " + e.getMessage());
                     }
                 }));
@@ -503,6 +545,7 @@ public class LibraryFragment extends Fragment {
         AppItem match = NGageLibrary.matchInstalledApp(game, installedApps, before);
         if (match != null) {
             bind(game, match);
+            recordPlayed(game);
             launch(match.getUid(), game.displayTitle);
         } else {
             askWhichApp(game, true);
@@ -533,6 +576,7 @@ public class LibraryFragment extends Fragment {
                     AppItem item = installedApps.get(which);
                     bind(game, item);
                     if (launchAfter) {
+                        recordPlayed(game);
                         launch(item.getUid(), game.displayTitle);
                     }
                 })
@@ -565,6 +609,9 @@ public class LibraryFragment extends Fragment {
             return;
         }
         int position = ((AdapterView.AdapterContextMenuInfo) menuInfo).position;
+        if (position < 0 || position >= games.size()) {
+            return;
+        }
         contextGame = games.get(position);
         menu.setHeaderTitle(contextGame.displayTitle);
         if (contextGame.isInstalled()) {
@@ -576,8 +623,11 @@ public class LibraryFragment extends Fragment {
 
     @Override
     public boolean onContextItemSelected(@NonNull MenuItem item) {
+        if (!isAdded()) {
+            return super.onContextItemSelected(item);
+        }
         NGageGame game = contextGame;
-        if (game == null) {
+        if (game == null || !games.contains(game)) {
             return super.onContextItemSelected(item);
         }
         switch (item.getItemId()) {

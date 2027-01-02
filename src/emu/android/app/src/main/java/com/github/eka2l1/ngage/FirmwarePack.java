@@ -30,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -107,22 +108,48 @@ final class FirmwarePack {
 
     /** True when {@code zip} is an EKA2L1 firmware pack (it holds a devices.yml). */
     static boolean isPackZip(File zip) {
-        if (!zip.isFile() || !zip.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".zip")) {
+        if (!zip.isFile() || !zip.getName().toLowerCase(Locale.ROOT).endsWith(".zip")) {
             return false;
         }
         try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(zip)) {
             java.util.Enumeration<? extends ZipEntry> entries = zf.entries();
             while (entries.hasMoreElements()) {
-                String name = entries.nextElement().getName().replace('\\', '/');
-                int slash = name.lastIndexOf('/');
-                String base = slash >= 0 ? name.substring(slash + 1) : name;
-                if (base.equalsIgnoreCase(DEVICES_FILE) && name.split("/").length <= 3) {
+                if (isPackEntryName(entries.nextElement().getName())) {
                     return true;
                 }
             }
         } catch (IOException ignored) {
         }
         return false;
+    }
+
+    /** True when the ZIP at {@code zipUri} (SAF) is an EKA2L1 firmware pack. */
+    static boolean isPackZip(Context context, Uri zipUri) {
+        try (InputStream in = context.getContentResolver().openInputStream(zipUri)) {
+            if (in == null) {
+                return false;
+            }
+            try (ZipInputStream zis = new ZipInputStream(in)) {
+                ZipEntry entry;
+                while ((entry = zis.getNextEntry()) != null) {
+                    if (isPackEntryName(entry.getName())) {
+                        return true;
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return false;
+    }
+
+    private static boolean isPackEntryName(String rawName) {
+        if (rawName == null) {
+            return false;
+        }
+        String name = rawName.replace('\\', '/');
+        int slash = name.lastIndexOf('/');
+        String base = slash >= 0 ? name.substring(slash + 1) : name;
+        return base.equalsIgnoreCase(DEVICES_FILE) && name.split("/").length <= 3;
     }
 
     /** Result of looking for firmware the user has already put on the phone. */
@@ -220,15 +247,18 @@ final class FirmwarePack {
 
     /** Unpacks a zipped pack (as shared around for EKA2L1) and merges it into {@code dataDir}. */
     static void installFromZip(Context context, Uri zipUri, File dataDir) throws IOException {
-        InputStream input = context.getContentResolver().openInputStream(zipUri);
-        if (input == null) {
-            throw new IOException("Cannot open the ZIP file");
+        try (InputStream input = context.getContentResolver().openInputStream(zipUri)) {
+            if (input == null) {
+                throw new IOException("Cannot open the ZIP file");
+            }
+            installFromZipStream(input, dataDir);
         }
-        installFromZipStream(input, dataDir);
     }
 
     static void installFromZipFile(File zip, File dataDir) throws IOException {
-        installFromZipStream(new FileInputStream(zip), dataDir);
+        try (InputStream input = new FileInputStream(zip)) {
+            installFromZipStream(input, dataDir);
+        }
     }
 
     private static void installFromZipStream(InputStream input, File dataDir) throws IOException {
@@ -278,7 +308,7 @@ final class FirmwarePack {
     /** The core expects lower-case "drives" and "roms"; packs made on Windows vary. */
     private static String normalizeTopName(String name) {
         if (name.equalsIgnoreCase("drives") || name.equalsIgnoreCase("roms")) {
-            return name.toLowerCase();
+            return name.toLowerCase(Locale.ROOT);
         }
         return name;
     }
@@ -326,13 +356,22 @@ final class FirmwarePack {
     }
 
     private static void unzip(InputStream input, File target) throws IOException {
-        String targetPath = target.getCanonicalPath() + File.separator;
+        String targetCanonical = target.getCanonicalPath();
+        String targetPath = targetCanonical + File.separator;
         try (ZipInputStream zis = new ZipInputStream(input)) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
-                File file = new File(target, entry.getName());
+                String entryName = entry.getName().replace('\\', '/');
+                if (entryName.isEmpty() || ".".equals(entryName) || "./".equals(entryName)) {
+                    continue;
+                }
+                File file = new File(target, entryName);
+                String fileCanonical = file.getCanonicalPath();
+                if (entry.isDirectory() && fileCanonical.equals(targetCanonical)) {
+                    continue;
+                }
                 // Refuse entries that would land outside the staging folder.
-                if (!file.getCanonicalPath().startsWith(targetPath)) {
+                if (!fileCanonical.startsWith(targetPath)) {
                     throw new IOException("Invalid ZIP entry: " + entry.getName());
                 }
                 if (entry.isDirectory()) {
@@ -370,6 +409,10 @@ final class FirmwarePack {
             readDeviceBlocks(existing, merged);
         }
         readDeviceBlocks(incoming, merged);
+        File parent = existing.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            throw new IOException("Cannot create folder " + parent);
+        }
         try (Writer writer = new OutputStreamWriter(new FileOutputStream(existing), StandardCharsets.UTF_8)) {
             for (List<String> block : merged.values()) {
                 for (String line : block) {

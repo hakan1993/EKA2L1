@@ -267,6 +267,15 @@ public class EmulatorActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onDestroy() {
+        if (loadingOverlay != null) {
+            loadingOverlay.dismiss();
+            loadingOverlay = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
